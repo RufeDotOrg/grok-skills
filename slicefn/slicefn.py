@@ -9,6 +9,7 @@ import sys
 SLOT = 1024
 PAD = b" "        # 0x20: pad byte, and every byte of an empty block
 EDGE = b"\n"      # 0x0A: header (byte 0 of first block) and footer (last byte of last block)
+CONT = "//"       # index line: this block continues the function named on the previous line
 empty_slot = PAD * SLOT
 
 # ---- generic slot format ----
@@ -21,16 +22,44 @@ def save_index(path, names):
     open(path, "w").write("\n".join(names) + "\n")
 
 
+def decl_name(line):
+    # declaration: the identifier immediately before '('; otherwise the whole line
+    p = line.find("(")
+    if p < 0:
+        return line
+    e = p
+    while e > 0 and line[e - 1] in " \t":
+        e -= 1
+    b = e
+    while b > 0 and (line[b - 1].isalnum() or line[b - 1] == "_"):
+        b -= 1
+    if b == e:
+        return line
+    return line[b:e]
+
+
 def slots_of(names, name):
-    try:
-        i = names.index(name)
-    except ValueError:
+    # first block is the name or a declaration; the following lines are CONT
+    if not name:
+        return -1, 0
+    i = -1
+    for n, line in enumerate(names):
+        if line == name or (line != CONT and decl_name(line) == name):
+            i = n
+            break
+    if i < 0:
         return -1, 0
     n = len(names)
     k = i + 1
-    while k < n and names[k] == name:
+    while k < n and names[k] == CONT:
         k += 1
     return i, k - i
+
+
+def owner(names, slot):
+    while slot > 0 and names[slot] == CONT:
+        slot -= 1
+    return names[slot]
 
 
 def first_empty(names, need):
@@ -91,30 +120,57 @@ def pair_paths(path):
 # ---- per-extension validation (C is the only entry) ----
 
 def check_body_c(name, body):
-    # C-specific: simple-function dialect (name(, <=6 args, no float by value)
     text = body.decode() if isinstance(body, bytes) else body
-    m = re.search(r"\b" + re.escape(name) + r"\s*\(([^)]*)\)", text)
-    if not m:
+    if not re.search(r"\b" + re.escape(name) + r"\s*\(", text):
         sys.stderr.write("%s: no signature\n" % name)
         sys.exit(1)
-    args = [p.strip() for p in m.group(1).split(",") if p.strip()]
-    if len(args) > 6:
-        sys.stderr.write("%s: %d args\n" % (name, len(args)))
-        sys.exit(1)
-    for a in args:
-        if not re.search(r"\bfloat\b", a):
-            continue
-        if re.search(r"\bfloat\s*\*", a):
-            continue
-        if re.search(r"\bfloat\s+[A-Za-z_][A-Za-z0-9_]*\s*\[", a):
-            continue
-        sys.stderr.write("%s: float by value: %s\n" % (name, a))
-        sys.exit(1)
 
 
-def validate(source, name, body):
-    if RUFFC:
-        check_body_c(name, body)
+def declaration(body):
+    # None: block comment in the header. "": no '{'.
+    # Any "//" comment is outside that header, from "//" through its newline.
+    # A '{' inside a stripped comment is not the opening brace. After that,
+    # the first '{' on a captured line ends the header, /* in the header is
+    # an error, and any other newline becomes one space. That '{' becomes ';'.
+    text = body.decode() if isinstance(body, bytes) else body
+    out = []
+    k = 0
+    n = len(text)
+    while k < n:
+        nl = k
+        while nl < n and text[nl] not in "\n\r":
+            nl += 1
+        line = text[k:nl]
+        cut = line.find("//")
+        skipped_nl = cut >= 0
+        if skipped_nl:
+            line = line[:cut]
+            if nl < n and text[nl] == "\r":
+                nl += 1
+            if nl < n and text[nl] == "\n":
+                nl += 1
+        if not line and skipped_nl:
+            k = nl
+            continue
+        brace = line.find("{")
+        block = line.find("/*")
+        if block >= 0 and (brace < 0 or block < brace):
+            return None
+        if brace >= 0:
+            out.append(line[:brace])
+            line = "".join(out)
+            if not line:
+                return ""
+            return line + ";"
+        out.append(line)
+        if not skipped_nl and nl < n:
+            out.append(" ")
+            if text[nl] == "\r":
+                nl += 1
+            if nl < n and text[nl] == "\n":
+                nl += 1
+        k = nl
+    return ""
 
 
 # ---- CLI ----
@@ -124,6 +180,7 @@ def usage():
         "usage: slicefn.py [--ruffc] <file.slicefn> get|put|clear <name>\n"
         "       slicefn.py [--ruffc] <file.slicefn> search <pattern>\n"
         "       slicefn.py <file.slicefn> at < offsets\n"
+        "       slicefn.py --ruffc <file.slicefn> rebuild\n"
     )
     sys.exit(1)
 
@@ -135,8 +192,11 @@ if len(sys.argv) < 3:
     usage()
 SOURCE, INDEX = pair_paths(sys.argv[1])
 cmd = sys.argv[2]
+if cmd == "rebuild" and not RUFFC:
+    sys.stderr.write("rebuild requires --ruffc\n")
+    sys.exit(1)
 
-if cmd == "at":
+if cmd == "at" or cmd == "rebuild":
     name = ""
 elif len(sys.argv) < 4:
     usage()
@@ -170,15 +230,25 @@ if cmd == "at":
         if off >= len(mm):
             sys.stderr.write("at: offset %d past end (%d bytes)\n" % (off, len(mm)))
             sys.exit(1)
-        out.append(names[off // SLOT] + "\n")
+        out.append(owner(names, off // SLOT) + "\n")
     sys.stdout.write("".join(out))
 elif cmd == "get":
     if at < 0:
+        sys.stderr.write("%s: not found\n" % name)
         sys.exit(1)
     sys.stdout.buffer.write(unpack(mm[at * SLOT : (at + count) * SLOT]))
 elif cmd == "put":
     body = sys.stdin.buffer.read()
-    validate(SOURCE, name, body)
+    label = name
+    if RUFFC:
+        label = declaration(body)
+        if label is None:
+            sys.stderr.write("%s: multiline comments are not supported\n" % name)
+            sys.exit(1)
+        if not label:
+            sys.stderr.write("%s: no declaration\n" % name)
+            sys.exit(1)
+        check_body_c(name, label)
     grew = len(names)
     packed = pack(body)
     need = len(packed) // SLOT
@@ -191,7 +261,7 @@ elif cmd == "put":
     while dest < 0:
         double_memory(names, mm)
         dest = first_empty(names, need)
-    names[dest : dest + need] = [name] * need
+    names[dest : dest + need] = [label] + [CONT] * (need - 1)
     if count:
         fill(mm, at * SLOT, count * SLOT)
     mm[dest * SLOT : (dest + need) * SLOT] = packed
@@ -210,12 +280,58 @@ elif cmd == "put":
     sys.stdout.write("".join(out))
 elif cmd == "clear":
     if at < 0:
+        sys.stderr.write("%s: not found\n" % name)
         sys.exit(1)
     names[at : at + count] = [""] * count
     fill(mm, at * SLOT, count * SLOT)
     mm.flush()
     save_index(INDEX, names)
     sys.stdout.write("".join("-%d %s\n" % (at + k, name) for k in range(count)))
+elif cmd == "rebuild":
+    # header is byte 0 of the first block; footer is the last byte of the last
+    # block. A footer counts only when the next block is past the end, empty,
+    # or itself a header, so a body newline on a block edge does not end the span.
+    n = len(names)
+    built = [""] * n
+    i = 0
+    while i < n:
+        if mm[i * SLOT : (i + 1) * SLOT] == empty_slot:
+            i += 1
+            continue
+        if mm[i * SLOT : i * SLOT + 1] != EDGE:
+            sys.stderr.write("rebuild: slot %d has no header\n" % i)
+            sys.exit(1)
+        j = i
+        found = False
+        while j < n:
+            nxt = j + 1
+            if mm[(j + 1) * SLOT - 1 : (j + 1) * SLOT] == EDGE and (
+                nxt == n
+                or mm[nxt * SLOT : (nxt + 1) * SLOT] == empty_slot
+                or mm[nxt * SLOT : nxt * SLOT + 1] == EDGE
+            ):
+                found = True
+                break
+            j += 1
+        if not found:
+            sys.stderr.write("rebuild: slot %d has no footer\n" % i)
+            sys.exit(1)
+        raw = unpack(mm[i * SLOT : (j + 1) * SLOT])
+        label = declaration(raw)
+        if label is None:
+            sys.stderr.write(
+                "rebuild: slot %d: multiline comments are not supported\n" % i
+            )
+            sys.exit(1)
+        if not label:
+            sys.stderr.write("rebuild: slot %d has no declaration\n" % i)
+            sys.exit(1)
+        built[i] = label
+        for k in range(i + 1, j + 1):
+            built[k] = CONT
+        i = j + 1
+    names = built
+    save_index(INDEX, names)
 elif cmd == "search":
     # literal one-pass find on the mmap; on a hit, write the unpacked definition
     # and resume at the next bucket after that function
@@ -229,15 +345,15 @@ elif cmd == "search":
         if off < 0:
             break
         slot = off // SLOT
-        fn = names[slot]
-        if not fn:
+        if not names[slot]:
             i = (slot + 1) * SLOT
             continue
+        # name on the first block; following CONT lines belong to that function
         start = slot
-        while start > 0 and names[start - 1] == fn:
+        while start > 0 and names[start] == CONT:
             start -= 1
-        end = slot + 1
-        while end < nslots and names[end] == fn:
+        end = start + 1
+        while end < nslots and names[end] == CONT:
             end += 1
         sys.stdout.buffer.write(unpack(mm[start * SLOT : end * SLOT]))
         i = end * SLOT
