@@ -252,15 +252,29 @@ elif cmd == "put":
     grew = len(names)
     packed = pack(body)
     need = len(packed) // SLOT
-    if at >= 0:
-        names[at : at + count] = [""] * count
+    exists = at >= 0
+    dest = -1
+    if exists:
+        # keep the start block when the new body fits in this span plus the
+        # empty blocks directly after it
+        k = at + count
+        while k < len(names) and names[k] == "":
+            k += 1
+        if k - at >= need:
+            dest = at
     else:
         count = 0
         at = 0
-    dest = first_empty(names, need)
-    while dest < 0:
-        double_memory(names, mm)
+    if dest < 0:
+        if exists:
+            names[at : at + count] = [""] * count
         dest = first_empty(names, need)
+        while dest < 0:
+            double_memory(names, mm)
+            dest = first_empty(names, need)
+    for i in range(at, at + count):
+        if not dest <= i < dest + need:
+            names[i] = ""
     names[dest : dest + need] = [label] + [CONT] * (need - 1)
     if count:
         fill(mm, at * SLOT, count * SLOT)
