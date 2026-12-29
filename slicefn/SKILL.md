@@ -13,6 +13,7 @@ Named sets of C data, types, and functions, accessible without parsing the sourc
 - `<unit>.c` - includes only, in this order: `<unit>.slicec`, `<unit>.sliceindex`, `<unit>.slicefn`. Put system and project includes before these.
 - `<unit>.slicec` - data and types: enums, structs, unions, globals, in fixed 256-byte padded slots. Initially 256 slots (65536 bytes).
 - `<unit>.sliceindex` - **read-only** newline-delimited list of functions (function prototypes). Initially 128 lines.
+- Functions may be in any order, static or not. `<unit>.sliceindex` is included before `<unit>.slicefn`, so its prototypes act as forward declarations for every function. Never forward declare by hand.
 - `<unit>.slicefn` - **tool-only** functions in fixed 1024-byte padded blocks. Initially 128 blocks (131072 bytes). Do not read raw `.slicefn` or `.slicec` files into context (they are whitespace-padded); use `slicereader.py` (`--fn` for full definitions), `rg -boe <regex> <.slicefn>`, or `slicefn` operations.
 
 ## Tools
