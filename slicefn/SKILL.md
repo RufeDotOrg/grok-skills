@@ -12,7 +12,7 @@ Named sets of C data, types, and functions, accessible without parsing the sourc
 
 - `<unit>.c` - includes only, in this order: `<unit>.slicec`, `<unit>.sliceindex`, `<unit>.slicefn`. Put system and project includes before these.
 - `<unit>.slicec` - data and types: enums, structs, unions, globals, in fixed 256-byte padded slots. Initially 256 slots (65536 bytes).
-- `<unit>.sliceindex` - **read-only** newline-delimited list of functions (prototypes with `--ruffc`). Initially 128 lines.
+- `<unit>.sliceindex` - **read-only** newline-delimited list of functions (function prototypes). Initially 128 lines.
 - `<unit>.slicefn` - **tool-only** functions in fixed 1024-byte padded blocks. Initially 128 blocks (131072 bytes). Do not read raw `.slicefn` or `.slicec` files into context (they are whitespace-padded); use `slicereader.py` (`--fn` for full definitions), `rg -boe <regex> <.slicefn>`, or `slicefn` operations.
 
 ## Tools
@@ -33,7 +33,7 @@ All scripts ship in this folder and use the Python 3 standard library. Run them 
 ### slicestream.py
 
 - `slicestream.py c <unit> [input]` - split C enums, structs, unions, and globals into items and write them to `<unit>.slicec`.
-- `slicestream.py fn <unit> [input]` - split C function definitions and write them to `<unit>.slicefn` with `slicefn --ruffc`, updating `<unit>.sliceindex`.
+- `slicestream.py fn <unit> [input]` - split C function definitions and write them to `<unit>.slicefn` with `slicefn`, updating `<unit>.sliceindex`.
 - Input is stdin, or the optional input file. The unit must already exist.
 - Items are identified by name; an existing item of the same name is replaced.
 - Rejects `\r` on non-Windows hosts. `c` input rejects `#` directives and function definitions; `fn` input rejects declarations without a body.
@@ -56,7 +56,7 @@ A new item is appended after the last item in its range. Replacing an item keeps
 
 ### slicefn.py
 
-  Tool Command: slicefn [--ruffc] <filename> <operation>
+  Tool Command: slicefn <filename> <operation>
 - Runner: slicefn.py ships with this skill. A native slicefn may also be on PATH and is preferred: if `command -v slicefn` succeeds, use it; otherwise run `python3 slicefn.py` from this folder with the same arguments.
 - Filename: path to the `.slicefn`
 - Operations:
@@ -65,7 +65,7 @@ A new item is appended after the last item in its range. Replacing an item keeps
   `put <function>` - clear a function definition, then add the stdin function definition; returns patch style output for the index, as it may change. The implementation may refuse to place a function by returning non-zero; that code should be out of the `.slicefn`.
   `at` - each stdin line starts with a byte offset; the rest is ignored. output is one index line per input line. An offset in an empty block returns an empty line; an offset in a continuation block returns the owning index line; an offset past the end or a line with no leading offset returns non-zero
   `search <pattern>` - literal one-pass search of the mmap buffer: on a hit, write that function's definition (same as `get`) to stdout and resume at the next bucket after the function. Each matching function is emitted once. The consumer may grep stdout for surrounding lines. For regular expressions, prefer `rg` or `grep`, for example `rg -boe <regex> <.slicefn>`.
-  `rebuild` - Ruff-C only, rewrite `.sliceindex` from the `.slicefn`. No function argument and no stdout. The `.slicefn` is left as it is.
+  `rebuild` - rewrite `.sliceindex` from the `.slicefn`. No function argument and no stdout. The `.slicefn` is left as it is.
 - `.slicefn` is the function-file suffix, regardless of language
 - Halt on any non-zero return value
 - Linux hosts may reject '\r' on input
@@ -130,9 +130,8 @@ Diff style output is processed as:
 
 For regular expressions, prefer `rg` or `grep` on the `.slicefn`, for example `rg -boe <regex> <.slicefn>`. Leading byte offsets can be piped to `at`. Do not grep multiple .slicefn files.
 
-## Ruff-C (`--ruffc`)
+## Ruff-C
 
-- use `--ruffc` when the project's AGENTS.md opts in
 - `put` captures the function declaration, ignoring `//` comments, prohibiting `/*` multiline comments, then replacing newlines with ` `.
 - `put` may return non-zero if unable to process a C declaration
 - Declarations terminate with `;` by replacing the first `{`

@@ -177,25 +177,18 @@ def declaration(body):
 
 def usage():
     sys.stderr.write(
-        "usage: slicefn.py [--ruffc] <file.slicefn> get|put|clear <name>\n"
-        "       slicefn.py [--ruffc] <file.slicefn> search <pattern>\n"
+        "usage: slicefn.py <file.slicefn> get|put|clear <name>\n"
+        "       slicefn.py <file.slicefn> search <pattern>\n"
         "       slicefn.py <file.slicefn> at < offsets\n"
-        "       slicefn.py --ruffc <file.slicefn> rebuild\n"
+        "       slicefn.py <file.slicefn> rebuild\n"
     )
     sys.exit(1)
 
 
-# --ruffc (default off): Ruff-C checks on put
-RUFFC = "--ruffc" in sys.argv
-sys.argv = [a for a in sys.argv if a != "--ruffc"]
 if len(sys.argv) < 3:
     usage()
 SOURCE, INDEX = pair_paths(sys.argv[1])
 cmd = sys.argv[2]
-if cmd == "rebuild" and not RUFFC:
-    sys.stderr.write("rebuild requires --ruffc\n")
-    sys.exit(1)
-
 if cmd == "at" or cmd == "rebuild":
     name = ""
 elif len(sys.argv) < 4:
@@ -239,16 +232,14 @@ elif cmd == "get":
     sys.stdout.buffer.write(unpack(mm[at * SLOT : (at + count) * SLOT]))
 elif cmd == "put":
     body = sys.stdin.buffer.read()
-    label = name
-    if RUFFC:
-        label = declaration(body)
-        if label is None:
-            sys.stderr.write("%s: multiline comments are not supported\n" % name)
-            sys.exit(1)
-        if not label:
-            sys.stderr.write("%s: no declaration\n" % name)
-            sys.exit(1)
-        check_body_c(name, label)
+    label = declaration(body)
+    if label is None:
+        sys.stderr.write("%s: multiline comments are not supported\n" % name)
+        sys.exit(1)
+    if not label:
+        sys.stderr.write("%s: no declaration\n" % name)
+        sys.exit(1)
+    check_body_c(name, label)
     grew = len(names)
     packed = pack(body)
     need = len(packed) // SLOT

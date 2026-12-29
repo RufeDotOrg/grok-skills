@@ -2,7 +2,7 @@
 """slicestream.py: bulk writer for slice units.
 
   slicestream.py c  <unit> [input]   enums, structs, vars -> <unit>.slicec via slicec.py
-  slicestream.py fn <unit> [input]   functions            -> <unit>.slicefn via slicefn --ruffc
+  slicestream.py fn <unit> [input]   functions            -> <unit>.slicefn via slicefn
 
 Input is C source from stdin, or from the optional input file.
 Parsing follows vaporize.c: a forward scan that skips comments, quotes and
@@ -436,7 +436,7 @@ def main():
         cmd = find_tool("slicec", "SLICEC") + [path, "put"]
         label = "slicec"
     else:
-        cmd = find_tool("slicefn", "SLICEFN") + ["--ruffc", path, "put"]
+        cmd = find_tool("slicefn", "SLICEFN") + [path, "put"]
         label = "slicefn"
 
     failed = 0
