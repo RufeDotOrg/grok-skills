@@ -5,7 +5,7 @@
   slicestream.py fn <unit> [input]   functions            -> <unit>.slicefn via slicefn
 
 Input is C source from stdin, or from the optional input file.
-Parsing follows vaporize.c: a forward scan that skips comments, quotes and
+Parsing is a forward scan that skips comments, quotes and
 # directives, tracks brace and paren depth, and ends a top-level item at a
 ';' (c) or at the '}' that closes a function body (fn).
 """
@@ -37,18 +37,15 @@ def is_token(c):
 
 
 def escaped(text, i):
-    # vaporize match_escc: preceded by '\' that is not itself escaped
     return i >= 1 and text[i - 1] == "\\" and not (i >= 2 and text[i - 2] == "\\")
 
 
 def scan(text):
-    # Mark every char that is code (not comment, quote or directive), like the
-    # vaporize.c main loop. Returns (code flags, comment start per char or -1).
     n = len(text)
     code = bytearray(n)
     cstart = [-1] * n
-    comment = 0  # 1 // 2 /* */
-    quote = 0    # 1 ' 2 "
+    comment = 0
+    quote = 0
     directive = 0
     cmt = -1
     i = 0
@@ -112,7 +109,6 @@ def scan(text):
 
 
 def masked(text, code):
-    # code chars kept, everything else blanked (newlines kept for line counts)
     return "".join(c if code[i] else ("\n" if c == "\n" else " ") for i, c in enumerate(text))
 
 
@@ -121,7 +117,6 @@ def has_word(text, word):
 
 
 def item_start(text, lo, hi):
-    # first non-space char in [lo, hi): leading comments stay with their item
     s = lo
     while s < hi and text[s].isspace():
         s += 1
@@ -129,12 +124,11 @@ def item_start(text, lo, hi):
 
 
 def split_c(text, code, cstart):
-    # enums, structs, vars: an item ends at the ';' outside braces and parens
     items = []
     n = len(text)
     bracket = paren = eqsign = 0
     stmt = None
-    prev = 0  # end of the previous item
+    prev = 0
     i = 0
     while i < n:
         if not code[i]:
@@ -162,7 +156,6 @@ def split_c(text, code, cstart):
         if c == "=":
             eqsign += 1
         if stmt is not None and c == "}" and eqsign == 0:
-            # vaporize: a function's '}' is followed by a newline
             j = i + 1
             while j < n and text[j] == " ":
                 j += 1
@@ -170,7 +163,6 @@ def split_c(text, code, cstart):
                 raise ParseError("line %d: function definition in c input" % line_of(text, i))
         if stmt is not None and c == ";":
             end = i + 1
-            # keep a trailing comment on the same line
             j = end
             while j < n and text[j] in " 	":
                 j += 1
@@ -190,13 +182,12 @@ def split_c(text, code, cstart):
 
 
 def split_fn(text, code, cstart):
-    # functions: an item ends at the '}' that closes the body at top level
     items = []
     n = len(text)
     bracket = paren = 0
     stmt = None
     opened = False
-    prev = 0  # end of the previous item
+    prev = 0
     i = 0
     while i < n:
         if not code[i]:
@@ -221,7 +212,6 @@ def split_fn(text, code, cstart):
                 raise ParseError("line %d: unmatched '}'" % line_of(text, i))
             if bracket == 0 and stmt is not None:
                 end = i + 1
-                # keep a trailing comment on the same line
                 j = end
                 while j < n and text[j] in " \t":
                     j += 1
@@ -233,7 +223,6 @@ def split_fn(text, code, cstart):
                 stmt = None
                 prev = end
         elif c == ";" and bracket == 0 and paren == 0 and stmt is not None and not opened:
-            # vaporize: a definition passes through K&R parameter declarations until '{'
             k = i - 1
             while k > stmt and (not code[k] or text[k].isspace()):
                 k -= 1
@@ -294,7 +283,6 @@ def match_close(text, i):
 
 
 def name_c(body):
-    # the name slicec.py put expects: enum tag or member, struct tag, or a declared var
     s = strip_comments_strings(body)
     brace = s.find("{")
     if brace >= 0:
@@ -313,16 +301,15 @@ def name_c(body):
         if has_word(head, "struct") or has_word(head, "union"):
             m = re.match(r"\s*(?:typedef\s+)?(?:struct|union)\s+([A-Za-z_][A-Za-z0-9_]*)", s)
             return m.group(1) if m else None
-        s_decl = head  # var with braced initializer
+        s_decl = head
     else:
         s_decl = s
         m = re.match(r"\s*(?:typedef\s+)?(?:struct|union)\s+([A-Za-z_][A-Za-z0-9_]*)\s*;", s)
         if m and len(IDENT.findall(s)) == 2:
-            return m.group(1)  # struct forward declaration
+            return m.group(1)
         if has_word(s, "typedef"):
             ids = IDENT.findall(s)
             return ids[-1] if ids else None
-    # var: first declarator, same rules as slicec.py names_of
     part = drop_attributes(s_decl).strip().rstrip(";")
     depth = 0
     for k, ch in enumerate(part):
@@ -347,7 +334,6 @@ def name_c(body):
 
 
 def name_fn(body):
-    # the identifier right before the parameter '(' in the header, as slicefn reads it
     code, _ = scan(body)
     s = masked(body, code)
     brace = s.find("{")
@@ -361,7 +347,6 @@ def name_fn(body):
             b -= 1
         if b == e:
             continue
-        # (*name)( is a function pointer declarator, not the function name
         k = b
         while k > 0 and head[k - 1].isspace():
             k -= 1
@@ -422,8 +407,6 @@ def main():
     except ParseError as e:
         sys.stderr.write("slicestream: parse error: %s\n" % e)
         sys.exit(1)
-    # a directive at the start of a line is skipped by the scan; slicec rejects '#',
-    # but functions may contain compiler directives
     for k, c in enumerate(text):
         if kind == "c" and c == "#" and not code[k] and text[:k].rsplit("\n", 1)[-1].strip() == "":
             sys.stderr.write("slicestream: line %d: '#' directive is not stored\n" % line_of(text, k))

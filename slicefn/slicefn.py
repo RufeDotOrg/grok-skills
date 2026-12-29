@@ -178,6 +178,7 @@ def declaration(body):
 def usage():
     sys.stderr.write(
         "usage: slicefn.py <file.slicefn> get|put|clear <name>\n"
+        "       slicefn.py <file.slicefn> rename <old> <new>\n"
         "       slicefn.py <file.slicefn> search <pattern>\n"
         "       slicefn.py <file.slicefn> at < offsets\n"
         "       slicefn.py <file.slicefn> rebuild\n"
@@ -191,13 +192,13 @@ SOURCE, INDEX = pair_paths(sys.argv[1])
 cmd = sys.argv[2]
 if cmd == "at" or cmd == "rebuild":
     name = ""
-elif len(sys.argv) < 4:
+elif len(sys.argv) < (5 if cmd == "rename" else 4):
     usage()
 else:
     name = sys.argv[3]
 have = os.path.exists(SOURCE), os.path.exists(INDEX)
 if have != (True, True):
-    if cmd != "put" or have != (False, False):
+    if cmd != "put" or have != (False, False):  # rename needs an existing pair
         sys.stderr.write("slice pair incomplete: %s %s\n" % (SOURCE, INDEX))
         sys.exit(1)
     # put on a missing pair creates it: one empty slot, grown by put as needed
@@ -230,8 +231,36 @@ elif cmd == "get":
         sys.stderr.write("%s: not found\n" % name)
         sys.exit(1)
     sys.stdout.buffer.write(unpack(mm[at * SLOT : (at + count) * SLOT]))
-elif cmd == "put":
-    body = sys.stdin.buffer.read()
+elif cmd == "put" or cmd == "rename":
+    old = name
+    if cmd == "rename":
+        # rename the function in its signature; the body then goes through put
+        new = sys.argv[4]
+        if at < 0:
+            sys.stderr.write("%s: not found\n" % name)
+            sys.exit(1)
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", new):
+            sys.stderr.write("%s: not a function name\n" % new)
+            sys.exit(1)
+        if slots_of(names, new)[0] >= 0:
+            sys.stderr.write("%s: already exists\n" % new)
+            sys.exit(1)
+        text = unpack(mm[at * SLOT : (at + count) * SLOT]).decode()
+        brace = text.find("{")
+        hit = None
+        for m in re.finditer(r"\b" + re.escape(name) + r"(?=\s*\()", text):
+            if brace >= 0 and m.start() > brace:
+                break
+            if "//" not in text[text.rfind("\n", 0, m.start()) + 1 : m.start()]:
+                hit = m
+                break
+        if hit is None:
+            sys.stderr.write("%s: no signature\n" % name)
+            sys.exit(1)
+        body = (text[: hit.start()] + new + text[hit.end() :]).encode()
+        name = new
+    else:
+        body = sys.stdin.buffer.read()
     label = declaration(body)
     if label is None:
         sys.stderr.write("%s: multiline comments are not supported\n" % name)
@@ -276,12 +305,17 @@ elif cmd == "put":
     out = []
     if len(names) != grew:
         out.append("=%d\n" % len(names))
-    for i in range(at, at + count):
-        if not dest <= i < dest + need:
-            out.append("-%d %s\n" % (i, name))
-    for i in range(dest, dest + need):
-        if not at <= i < at + count:
-            out.append("+%d %s\n" % (i, name))
+    if cmd == "rename":
+        # the index line changes in every slot: old name out, new name in
+        out += ["-%d %s\n" % (i, old) for i in range(at, at + count)]
+        out += ["+%d %s\n" % (i, name) for i in range(dest, dest + need)]
+    else:
+        for i in range(at, at + count):
+            if not dest <= i < dest + need:
+                out.append("-%d %s\n" % (i, name))
+        for i in range(dest, dest + need):
+            if not at <= i < at + count:
+                out.append("+%d %s\n" % (i, name))
     sys.stdout.write("".join(out))
 elif cmd == "clear":
     if at < 0:

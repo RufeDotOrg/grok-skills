@@ -231,8 +231,6 @@ def rtokens(text):
 
 
 def classify(body):
-    # Follows vaporize.c: enum/struct/union with braces, typedef, and a bare
-    # struct forward declaration are types; declarations of data are vars.
     text = body.decode("utf-8", "replace")
     s = scan_text(text).strip()
     if s.startswith("#"):
